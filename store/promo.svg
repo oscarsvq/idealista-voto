@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 440 280">
+  <!-- Imagen promocional pequeña (440x280): sin texto, colores saturados, a sangre. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0f4c81"/>
+      <stop offset="1" stop-color="#1d6fb8"/>
+    </linearGradient>
+  </defs>
+  <rect width="440" height="280" fill="url(#bg)"/>
+  <!-- Mosaico de "secciones censales" coloreadas -->
+  <g stroke="#fff" stroke-width="3" stroke-linejoin="round" opacity="0.95">
+    <path d="M190 40 L262 28 L280 92 L214 110 Z" fill="#1d84ce"/>
+    <path d="M262 28 L352 36 L340 98 L280 92 Z" fill="#e30613" fill-opacity="0.85"/>
+    <path d="M352 36 L418 54 L404 122 L340 98 Z" fill="#63be21" fill-opacity="0.85"/>
+    <path d="M214 110 L280 92 L292 160 L222 176 Z" fill="#e30613" fill-opacity="0.6"/>
+    <path d="M280 92 L340 98 L352 164 L292 160 Z" fill="#1d84ce" fill-opacity="0.7"/>
+    <path d="M340 98 L404 122 L412 186 L352 164 Z" fill="#e51c55" fill-opacity="0.8"/>
+    <path d="M222 176 L292 160 L300 232 L230 248 Z" fill="#ffb232" fill-opacity="0.9"/>
+    <path d="M292 160 L352 164 L364 236 L300 232 Z" fill="#1d84ce" fill-opacity="0.45"/>
+    <path d="M352 164 L412 186 L420 250 L364 236 Z" fill="#00c3b2" fill-opacity="0.85"/>
+  </g>
+  <!-- Pin de voto -->
+  <g transform="translate(36 52) scale(1.45)">
+    <path d="M64 102 C52 86 38 74 38 57 A26 26 0 1 1 90 57 C90 74 76 86 64 102 Z" fill="#fff"/>
+    <path d="M51 57 L60 66 L77 48" fill="none" stroke="#1d6fb8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

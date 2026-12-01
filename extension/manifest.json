@@ -1,17 +1,19 @@
 {
   "manifest_version": 3,
-  "name": "Idealista · Voto por barrios",
-  "version": "2.1.0",
-  "description": "Capa sobre el mapa de idealista con el voto por sección censal en las últimas generales, autonómicas y municipales (datos oficiales).",
+  "name": "Voto por barrios",
+  "version": "2.2.0",
+  "description": "Muestra en el mapa de idealista cómo votó cada barrio en las últimas generales, autonómicas y municipales. Datos oficiales.",
   "minimum_chrome_version": "111",
-  "permissions": ["storage", "unlimitedStorage", "alarms"],
-  "host_permissions": ["https://infoelectoral.interior.gob.es/*", "https://oscarsvq.github.io/*"],
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://infoelectoral.interior.gob.es/*"],
   "background": {
     "service_worker": "src/background.js",
     "type": "module"
   },
   "action": {
     "default_title": "Voto por barrios",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png" },
     "default_popup": "popup/popup.html"
   },
   "content_scripts": [

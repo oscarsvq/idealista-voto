@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Arte de 96x96 centrado con 16 px de margen transparente (guía de iconos de Chrome Web Store). -->
+  <rect x="16" y="16" width="96" height="96" rx="22" fill="#1d6fb8"/>
+  <path d="M64 102 C52 86 38 74 38 57 A26 26 0 1 1 90 57 C90 74 76 86 64 102 Z" fill="#fff"/>
+  <path d="M51 57 L60 66 L77 48" fill="none" stroke="#1d6fb8" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

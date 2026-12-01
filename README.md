@@ -1,7 +1,8 @@
-# Idealista · Voto por barrios
+# Voto por barrios
 
 Extensión para Chrome y Edge (Manifest V3) que añade al mapa de búsqueda de idealista.com una capa con el
 voto de cada zona en las **últimas generales, autonómicas y municipales** (y europeas), con datos oficiales.
+Es independiente y no está afiliada a idealista. [Política de privacidad](PRIVACY.md).
 
 ## Qué se ve
 
@@ -18,6 +19,8 @@ voto de cada zona en las **últimas generales, autonómicas y municipales** (y e
 2. Activa el **modo de desarrollador**.
 3. **Cargar descomprimida** → elige la carpeta `extension/`.
 4. Abre idealista.com en la vista de mapa y configura la capa desde el icono de la extensión.
+
+Para publicarla en Chrome Web Store y Edge Add-ons (paquete, textos, permisos e imágenes): [store/README.md](store/README.md).
 
 ## Datos incluidos
 
