@@ -1,0 +1,17 @@
+{
+  "name": "idealista-voto-pipeline",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "mapshaper": "^0.8.16",
+    "xlsx": "^0.18.5"
+  },
+  "private": true
+}

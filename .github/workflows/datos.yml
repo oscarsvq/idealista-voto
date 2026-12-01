@@ -1,0 +1,79 @@
+# Regenera los datos electorales cada semana y los publica en GitHub Pages, de donde los lee la
+# extensión sin necesidad de reinstalarla. También se puede lanzar a mano desde la pestaña Actions.
+name: Actualizar datos
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # lunes, 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Regenerar todo desde las fuentes (--full)"
+        type: boolean
+        default: false
+  push:
+    branches: [main]
+    paths: ["pipeline/**", "extension/src/lib/**", ".github/workflows/datos.yml"]
+
+permissions:
+  contents: write # para guardar en el repositorio los datos regenerados
+  pages: write
+  id-token: write
+
+concurrency:
+  group: datos
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: pipeline/package-lock.json
+
+      - run: npm ci
+        working-directory: pipeline
+
+      # Descargas de las fuentes (INE, ficheros por mesa, respuestas de APIs autonómicas): evita volver a
+      # bajarlas si un adaptador cambia y hay que regenerar.
+      - uses: actions/cache@v4
+        with:
+          path: data/raw
+          key: raw-${{ github.run_id }}
+          restore-keys: raw-
+
+      - run: node build.mjs ${{ inputs.full && '--full' || '' }}
+        working-directory: pipeline
+
+      - name: Guardar datos regenerados
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add extension/data pipeline/discovered.json 2>/dev/null || git add extension/data
+          if git diff --cached --quiet; then
+            echo "Sin cambios en los datos."
+          else
+            git commit -m "Datos: actualización automática"
+            git push
+          fi
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: extension/data
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

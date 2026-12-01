@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "Idealista · Voto por barrios",
+  "version": "2.1.0",
+  "description": "Capa sobre el mapa de idealista con el voto por sección censal en las últimas generales, autonómicas y municipales (datos oficiales).",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage", "unlimitedStorage", "alarms"],
+  "host_permissions": ["https://infoelectoral.interior.gob.es/*", "https://oscarsvq.github.io/*"],
+  "background": {
+    "service_worker": "src/background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Voto por barrios",
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://www.idealista.com/*"],
+      "js": ["src/page.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://www.idealista.com/*"],
+      "js": ["src/config.js", "src/bridge.js"],
+      "run_at": "document_start"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["data/*"],
+      "matches": ["https://www.idealista.com/*"]
+    }
+  ]
+}
