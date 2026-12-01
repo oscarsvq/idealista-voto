@@ -1,11 +1,16 @@
 // Mundo MAIN de la página: localiza el google.maps.Map de idealista y le añade una capa Data con las
 // zonas (secciones censales, o municipios/distritos si solo hay datos provisionales) coloreadas según el
 // voto. Los datos llegan desde bridge.js.
+//
+// La capa no es "clicable": así todos los eventos de ratón (clics, doble clic, el dibujo de zonas de
+// idealista) siguen llegando al mapa. La ficha de cada zona se calcula a partir del `mousemove` del mapa
+// buscando el polígono bajo el cursor.
 (() => {
   "use strict";
   const TAG = "__idealistaVoto";
   const MIN_ZOOM_SEC = 11; // secciones: por debajo habría miles en pantalla
   const MIN_ZOOM_MUN = 8; // municipios y distritos
+  const MAX_LOADED = 8; // provincias con polígonos en la capa; las menos recientes se descargan
   const CLASS_ALPHA = [0.12, 0.32, 0.52, 0.74, 0.95]; // quintiles del modo "% de un partido"
 
   let meta = null;
@@ -15,7 +20,9 @@
   const cache = new Map(); // key -> datos ya recibidos
   let layer = null; // google.maps.Data de la capa
   let layerMap = null; // mapa al que pertenece `layer`
-  const loadedGeo = new Map(); // geo/<año>/<nivel>/<CPRO> -> features añadidas a `layer`
+  let mapListeners = [];
+  // geo/<año>/<nivel>/<CPRO> -> { box, items: [{ f: Data.Feature, box, polys }] }, en orden de uso (LRU)
+  const loaded = new Map();
   let legend = null;
   let tooltip = null;
   let hovered = null;
@@ -31,8 +38,7 @@
       // Nueva versión de los datos (catálogo remoto actualizado): los mismos ficheros pueden haber cambiado.
       if (meta && meta.built !== msg.meta.built) {
         cache.clear();
-        for (const feats of loadedGeo.values()) for (const f of feats) layer?.remove(f);
-        loadedGeo.clear();
+        for (const key of [...loaded.keys()]) unload(key);
       }
       meta = msg.meta;
       cfg = msg.cfg;
@@ -127,7 +133,7 @@
     return best;
   }
 
-  // ---------- TopoJSON -> GeoJSON ----------
+  // ---------- TopoJSON -> GeoJSON (+ cajas y anillos para localizar la zona bajo el cursor) ----------
   function topoToGeo(topo) {
     const { scale: [sx, sy], translate: [tx, ty] } = topo.transform;
     const arcs = topo.arcs.map((arc) => {
@@ -148,13 +154,49 @@
       return out;
     };
     const features = [];
+    const items = [];
     for (const g of topo.objects.s.geometries) {
-      let geometry = null;
-      if (g.type === "Polygon") geometry = { type: "Polygon", coordinates: g.arcs.map(ring) };
-      else if (g.type === "MultiPolygon") geometry = { type: "MultiPolygon", coordinates: g.arcs.map((p) => p.map(ring)) };
-      if (geometry) features.push({ type: "Feature", properties: g.properties, geometry });
+      let polys;
+      if (g.type === "Polygon") polys = [g.arcs.map(ring)];
+      else if (g.type === "MultiPolygon") polys = g.arcs.map((p) => p.map(ring));
+      else continue;
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const rings of polys) {
+        for (const [x, y] of rings[0]) {
+          if (x < box[0]) box[0] = x;
+          if (y < box[1]) box[1] = y;
+          if (x > box[2]) box[2] = x;
+          if (y > box[3]) box[3] = y;
+        }
+      }
+      const geometry = g.type === "Polygon" ? { type: "Polygon", coordinates: polys[0] } : { type: "MultiPolygon", coordinates: polys };
+      features.push({ type: "Feature", properties: g.properties, geometry });
+      items.push({ box, polys });
     }
-    return { type: "FeatureCollection", features };
+    return { geojson: { type: "FeatureCollection", features }, items };
+  }
+
+  const inBox = (b, x, y) => x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3];
+  function inRing(r, x, y) {
+    let inside = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0]) inside = !inside;
+    }
+    return inside;
+  }
+  function featureAt(x, y) {
+    for (const entry of loaded.values()) {
+      if (!inBox(entry.box, x, y)) continue;
+      for (const it of entry.items) {
+        if (!inBox(it.box, x, y)) continue;
+        for (const rings of it.polys) {
+          let inside = false;
+          for (const r of rings) if (inRing(r, x, y)) inside = !inside; // los huecos restan
+          if (inside) return it.f;
+        }
+      }
+    }
+    return null;
   }
 
   // ---------- Elección por provincia ----------
@@ -210,7 +252,7 @@
   const partyIdx = (el) => el.parties.findIndex((p) => p.s === cfg.party);
 
   function styleFn() {
-    const base = { strokeColor: "#ffffff", strokeWeight: 0.6, strokeOpacity: 0.8, zIndex: 0, clickable: true };
+    const base = { strokeColor: "#ffffff", strokeWeight: 0.6, strokeOpacity: 0.8, zIndex: 0, clickable: false };
     const empty = { ...base, fillOpacity: 0, strokeOpacity: 0.25 };
     const idxMemo = new Map();
     return (feature) => {
@@ -259,26 +301,47 @@
     }, 60);
   }
 
-  function resetLayer(map) {
-    if (layer) {
-      layer.setMap(null);
-      google.maps.event.clearInstanceListeners(layer);
+  function unload(key) {
+    const entry = loaded.get(key);
+    if (!entry) return;
+    if (hovered && entry.items.some((it) => it.f === hovered)) clearHover();
+    for (const it of entry.items) layer?.remove(it.f);
+    loaded.delete(key);
+  }
+
+  function clearHover() {
+    if (hovered) layer?.revertStyle();
+    hovered = null;
+    hideTooltip();
+  }
+
+  function onMouseMove(e) {
+    if (!layer?.getMap() || !e.latLng) return;
+    const f = featureAt(e.latLng.lng(), e.latLng.lat());
+    if (!f) return clearHover();
+    if (f !== hovered) {
+      layer.revertStyle();
+      layer.overrideStyle(f, { strokeColor: "#111111", strokeWeight: 2, strokeOpacity: 1, zIndex: 1 });
+      hovered = f;
+      showTooltip(f);
     }
+    if (e.domEvent) placeTooltip(e.domEvent);
+  }
+
+  function resetLayer(map) {
+    clearHover();
+    if (layer) layer.setMap(null);
+    for (const l of mapListeners) google.maps.event.removeListener(l);
+    loaded.clear();
     layer = new google.maps.Data();
     layerMap = map;
-    loadedGeo.clear();
-    layer.addListener("mouseover", (e) => {
-      hovered = e.feature;
-      layer.revertStyle();
-      layer.overrideStyle(e.feature, { strokeColor: "#111111", strokeWeight: 2, strokeOpacity: 1, zIndex: 1 });
-      showTooltip(e.feature, e.domEvent);
-    });
-    layer.addListener("mouseout", () => {
-      hovered = null;
-      layer.revertStyle();
-      hideTooltip();
-    });
-    map.getDiv().addEventListener("mousemove", (ev) => hovered && placeTooltip(ev));
+    mapListeners = [
+      map.addListener("mousemove", onMouseMove),
+      map.addListener("mouseout", clearHover),
+      map.addListener("dragstart", clearHover),
+      map.addListener("center_changed", clearHover), // también cuando idealista mueve el mapa por código
+      map.addListener("zoom_changed", clearHover),
+    ];
     legend = null;
   }
 
@@ -288,7 +351,7 @@
     if (!map || !meta || !cfg || !window.google?.maps) return;
     if (!cfg.enabled) {
       layer?.setMap(null);
-      hideTooltip();
+      clearHover();
       if (legend) legend.hidden = true;
       return;
     }
@@ -302,20 +365,18 @@
     const bounds = map.getBounds();
     if (!bounds || zoom < MIN_ZOOM_MUN) {
       layer.setMap(null);
+      clearHover();
       renderLegend({ hint: "zoom" });
       return;
     }
 
-    // Quitar contornos que ya no corresponden (otra elección con otro nivel de detalle).
-    for (const [key, feats] of loadedGeo) {
+    // Quitar contornos que ya no corresponden (otra elección u otro nivel) o secciones con poco zoom.
+    for (const key of [...loaded.keys()]) {
       const el = pick(key.slice(-2));
-      if (!el || geoKey(el, key.slice(-2)) !== key) {
-        for (const f of feats) layer.remove(f);
-        loadedGeo.delete(key);
-      }
+      if (!el || geoKey(el, key.slice(-2)) !== key || (el.level === "sec" && zoom < MIN_ZOOM_SEC)) unload(key);
     }
 
-    const view = { provs: [], missing: [], needZoom: false };
+    const view = { provs: [], missing: [], needZoom: false, bounds };
     for (const p of provincesInView(bounds)) {
       const el = pick(p);
       if (!el) view.missing.push(p);
@@ -328,9 +389,27 @@
     if (seq !== updateSeq || map !== layerMap) return; // llegó otra actualización
     view.provs.forEach((p, i) => {
       const key = keys[2 * i];
-      if (loadedGeo.has(key) || !data[2 * i]) return;
-      loadedGeo.set(key, layer.addGeoJson(topoToGeo(data[2 * i]), { idPropertyName: "c" }));
+      const entry = loaded.get(key);
+      if (entry) {
+        loaded.delete(key); // marcar como usada recientemente
+        loaded.set(key, entry);
+        return;
+      }
+      if (!data[2 * i]) return;
+      const { geojson, items } = topoToGeo(data[2 * i]);
+      const feats = layer.addGeoJson(geojson, { idPropertyName: "c" });
+      items.forEach((it, j) => (it.f = feats[j]));
+      loaded.set(key, { box: provinceIndex()[p].b, items });
     });
+    // Liberar las provincias menos recientes que ya no se ven.
+    const wanted = new Set(view.provs.map((p) => geoKey(pick(p), p)));
+    for (const key of [...loaded.keys()]) {
+      if (loaded.size <= MAX_LOADED) break;
+      if (!wanted.has(key)) {
+        unload(key);
+        cache.delete(key);
+      }
+    }
     // setStyle con una función nueva fuerza a recalcular todos los polígonos.
     if (styleDirty || !layer.getMap()) {
       layer.setStyle(styleFn());
@@ -364,7 +443,7 @@
   }
 
   function swatch(color, alpha = 0.85) {
-    return `<span style="display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:5px;background:${color};opacity:${alpha}"></span>`;
+    return `<span style="display:inline-block;flex:none;width:12px;height:12px;border-radius:2px;vertical-align:-2px;margin-right:5px;background:${color};opacity:${alpha}"></span>`;
   }
 
   function describe(el) {
@@ -375,9 +454,31 @@
     return el.detail === "mun" ? "por municipio" : "por sección censal";
   }
 
-  function renderLegend({ provs = [], missing = [], needZoom = false, loading = false, hint } = {}) {
+  /** Zonas cargadas que se ven en pantalla, agrupadas por elección (más zonas primero). */
+  function visibleByElection(bounds) {
+    const sw = bounds.getSouthWest();
+    const ne = bounds.getNorthEast();
+    const view = [sw.lng(), sw.lat(), ne.lng(), ne.lat()];
+    const out = new Map(); // el.id -> { el, rows: [] }
+    for (const [key, entry] of loaded) {
+      const el = pick(key.slice(-2));
+      if (!el) continue;
+      for (const it of entry.items) {
+        const b = it.box;
+        if (b[2] < view[0] || b[0] > view[2] || b[3] < view[1] || b[1] > view[3]) continue;
+        const { row } = lookup(it.f.getProperty("c"));
+        const g = out.get(el.id) || { el, rows: [] };
+        if (row) g.rows.push(row);
+        out.set(el.id, g);
+      }
+    }
+    return [...out.values()].sort((a, b) => b.rows.length - a.rows.length);
+  }
+
+  function renderLegend({ provs = [], missing = [], needZoom = false, loading = false, hint, bounds } = {}) {
     if (!legend) return;
-    const els = [...new Map(provs.map((p) => [pick(p).id, pick(p)])).values()];
+    const groups = loading || !bounds ? [] : visibleByElection(bounds);
+    const els = groups.length ? groups.map((g) => g.el) : [...new Map(provs.map((p) => [pick(p).id, pick(p)])).values()];
     const head =
       `<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline">` +
       `<b>Voto por zona</b><a href="#" data-iv-hide="1" title="Ocultar capa" style="color:#666;text-decoration:none">✕</a></div>` +
@@ -396,15 +497,11 @@
     if (loading) notes.push("Cargando…");
     const foot = `<div style="color:#777;margin-top:6px;font-size:11px">Fuente: Ministerio del Interior, gobiernos autonómicos e INE (contornos)</div>`;
     let body = "";
-    const el0 = els[0];
-    if (el0 && !loading) {
+    if (groups.length) {
       if (cfg.mode === "winner") {
-        const wins = new Map(); // siglas -> {color, secciones ganadas}
-        for (const p of provs) {
-          const el = pick(p);
-          const rows = cache.get(resKey(el, p));
-          if (!rows) continue;
-          for (const row of Object.values(rows)) {
+        const wins = new Map(); // siglas -> { color, zonas ganadas en pantalla }
+        for (const { el, rows } of groups) {
+          for (const row of rows) {
             if (row.length < 5) continue;
             const party = el.parties[row[3]];
             const w = wins.get(party.s) || { c: party.c, n: 0 };
@@ -436,7 +533,14 @@
       }
     }
     const noteHtml = notes.map((n) => `<div style="margin-top:4px">${n}</div>`).join("");
-    legend.innerHTML = head + body + noteHtml + foot;
+    // Mapa pequeño (p. ej. el de la ficha de un anuncio): solo título y elección, para no taparlo.
+    const div = layerMap?.getDiv();
+    const compact = div && (div.offsetWidth < 520 || div.offsetHeight < 380);
+    legend.style.maxWidth = compact ? "200px" : "270px";
+    legend.style.margin = compact ? "0 0 20px 6px" : "0 0 24px 10px";
+    legend.style.padding = compact ? "4px 7px" : "8px 10px";
+    legend.style.fontSize = compact ? "11px" : "12px";
+    legend.innerHTML = compact ? head : head + body + noteHtml + foot;
   }
 
   // ---------- Tooltip ----------
@@ -446,40 +550,40 @@
     tooltip.style.cssText =
       "position:fixed;z-index:2147483647;pointer-events:none;background:#fff;color:#222;border-radius:8px;" +
       "box-shadow:0 2px 10px rgba(0,0,0,.35);padding:8px 10px;font:12px/1.4 system-ui,Segoe UI,Arial,sans-serif;" +
-      "min-width:190px;max-width:290px;display:none";
+      "min-width:190px;max-width:300px;display:none";
     document.documentElement.appendChild(tooltip);
     return tooltip;
   }
 
-  function zoneLabel(c, el) {
+  function zoneLabel(c, el, municipal) {
+    if (municipal || c.length === 5) return "Todo el municipio";
     if (c.length === 10) return `Distrito ${+c.slice(5, 7)} · Sección ${+c.slice(7)}`;
-    if (c.length === 7) return `Distrito ${esc(el?.names?.[c] || +c.slice(5))}`;
-    return "Todo el municipio";
+    return `Distrito ${esc(el?.names?.[c] || +c.slice(5))}`;
   }
 
-  function showTooltip(feature, ev) {
+  function showTooltip(feature) {
     const c = feature.getProperty("c");
     const { row, el, municipal } = lookup(c);
     const t = ensureTooltip();
     let html =
       `<div style="font-weight:600">${esc(feature.getProperty("m"))}</div>` +
-      `<div style="color:#666;margin-bottom:4px">${zoneLabel(c, el)}${el ? ` · ${esc(el.label)}${el.status === "pro" ? " (provisional)" : ""}` : ""}</div>`;
+      `<div style="color:#666;margin-bottom:4px">${zoneLabel(c, el, municipal)}${el ? ` · ${esc(el.label)}${el.status === "pro" ? " (provisional)" : ""}` : ""}</div>`;
     if (!row) {
       html += `<div>Sin resultados para esta zona.</div>`;
     } else {
       const s = summarize(row);
-      if (municipal) html += `<div style="color:#a15c00;margin-bottom:4px">Resultado de todo el municipio (no hay desglose por sección).</div>`;
+      if (municipal) html += `<div style="color:#a15c00;margin-bottom:4px">No hay desglose por sección: es el resultado de todo el municipio.</div>`;
       if (s.censo) html += `<div style="color:#444;margin-bottom:4px">Participación ${fmtPct(s.voters / s.censo)} · ${fmtN(s.censo)} electores</div>`;
       for (let i = 3; i < row.length && i < 3 + 2 * 7; i += 2) {
         const p = el.parties[row[i]];
         html +=
-          `<div style="display:flex;justify-content:space-between;gap:10px"><span>${swatch(p.c)}${esc(p.s)}</span>` +
-          `<span><b>${fmtPct(row[i + 1] / s.valid)}</b> <span style="color:#888">${fmtN(row[i + 1])}</span></span></div>`;
+          `<div style="display:flex;justify-content:space-between;align-items:baseline;gap:10px">` +
+          `<span style="display:flex;align-items:baseline;min-width:0;overflow-wrap:anywhere">${swatch(p.c)}${esc(p.s)}</span>` +
+          `<span style="white-space:nowrap"><b>${fmtPct(row[i + 1] / s.valid)}</b> <span style="color:#888">${fmtN(row[i + 1])}</span></span></div>`;
       }
     }
     t.innerHTML = html;
     t.style.display = "block";
-    if (ev) placeTooltip(ev);
   }
 
   function placeTooltip(ev) {

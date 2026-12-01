@@ -48,7 +48,10 @@
     for (const [s, pct] of [...best].sort((a, b) => b[1] - a[1])) {
       sel.add(new Option(multi ? s : `${s} (${pct.toLocaleString("es-ES")} %)`, s));
     }
-    if (sel.options.length && ![...sel.options].some((o) => o.value === cfg.party)) cfg.party = sel.options[0].value;
+    if (sel.options.length && ![...sel.options].some((o) => o.value === cfg.party)) {
+      cfg.party = sel.options[0].value; // el partido guardado no concurre en lo mostrado: usar el primero
+      save();
+    }
     sel.value = cfg.party;
   }
 
